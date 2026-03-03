@@ -1,0 +1,63 @@
+# ============================================================
+#  WordPress – full-repo .gitignore
+#  Keeps: WP core, active theme, autoseo-wp-plugin
+#  Drops: uploads, cache, secrets, build artefacts
+# ============================================================
+
+# --- Sensitive config ----------------------------------------
+wp-config.php
+
+# --- User-generated / runtime content -----------------------
+wp-content/uploads/
+wp-content/upgrade/
+wp-content/cache/
+wp-content/advanced-cache.php
+wp-content/wp-cache-config.php
+wp-content/object-cache.php
+wp-content/backup-db/
+wp-content/blogs.dir/
+wp-content/backup*/
+wp-content/wflogs/
+
+# --- Caching & optimisation plugins' artefacts --------------
+wp-content/plugins/autoptimize/
+wp-content/plugins/w3-total-cache/
+wp-content/plugins/wp-super-cache/
+wp-content/plugins/litespeed-cache/
+
+# --- Log files -----------------------------------------------
+*.log
+debug.log
+wp-content/debug.log
+
+# --- Node / build tooling ------------------------------------
+node_modules/
+npm-debug.log*
+yarn-error.log*
+package-lock.json
+yarn.lock
+dist/
+.cache/
+
+# --- PHP / Composer ------------------------------------------
+vendor/
+composer.lock
+
+# --- OS / editor junk ----------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# --- Environment files ---------------------------------------
+.env
+.env.*
+!.env.example
+
+# --- XAMPP / local server leftover --------------------------
+php_errorlog
+error_log
