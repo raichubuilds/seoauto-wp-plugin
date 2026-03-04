@@ -314,6 +314,6 @@ class SEOAuto_API {
 
     /** Fetch a single PSEO record (banner_images with full file info nested) */
     public function fetch_pseo( $pseo_id ) {
-        return $this->get( '/items/pseo/' . intval( $pseo_id ) . '?fields=id,website_url,master_prompt,main_json,banner_images.id,banner_images.directus_files_id.id,banner_images.directus_files_id.title,banner_images.directus_files_id.filename_disk' );
+        return $this->get( '/items/pseo/' . intval( $pseo_id ) . '?fields=id,website_url,master_prompt,main_json,internal_link_pool,banner_images.id,banner_images.directus_files_id.id,banner_images.directus_files_id.title,banner_images.directus_files_id.filename_disk' );
     }
 }

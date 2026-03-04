@@ -39,6 +39,9 @@ $description = $scraper->build_description();
         <button id="seoauto-step3-btn" class="button button-primary button-large">
             Generate Page Structure
         </button>
+        <button type="button" class="button button-secondary seoauto-wizard-cancel-btn" style="margin-left:8px;">
+            Cancel &amp; Start Over
+        </button>
         <span id="seoauto-step3-spinner" class="spinner seoauto-inline-spinner" style="display:none;float:none;"></span>
         <em id="seoauto-step3-hint" style="display:none;">This may take 20–40 seconds…</em>
     </p>
@@ -52,6 +55,9 @@ $description = $scraper->build_description();
             </button>
             <button id="seoauto-step3-regenerate" class="button button-secondary button-large">
                 Regenerate
+            </button>
+            <button type="button" class="button button-secondary seoauto-wizard-cancel-btn" style="margin-left:8px;">
+                Cancel &amp; Start Over
             </button>
         </p>
     </div>

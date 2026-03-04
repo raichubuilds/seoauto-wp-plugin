@@ -5,6 +5,8 @@
   var ajax = seoauto.ajax_url;
   var nonce = seoauto.nonce;
   var pseoId = seoauto.pseo_id || 0;
+  var settingsInternalLinks = [];
+  var wizardInternalLinks = [];
 
   // -------------------------------------------------------------------------
   // Helpers
@@ -32,6 +34,104 @@
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
   }
+  function parseInternalLinks(raw) {
+    if (!raw) return [];
+    var seen = {};
+    var links = [];
+    String(raw)
+      .split(/[\n,]+/)
+      .map(function (item) {
+        return $.trim(item);
+      })
+      .forEach(function (item) {
+        if (!item || !/^https?:\/\//i.test(item)) return;
+        if (seen[item]) return;
+        seen[item] = true;
+        links.push(item);
+      });
+    return links;
+  }
+
+  function renderInternalLinksList(scope) {
+    var isWizard = scope === "wizard";
+    var links = isWizard ? wizardInternalLinks : settingsInternalLinks;
+    var listSelector = isWizard
+      ? "#seoauto-wizard-internal-links-list"
+      : "#seoauto-internal-links-list";
+    var countSelector = isWizard
+      ? "#seoauto-wizard-internal-links-count"
+      : "#seoauto-internal-links-count";
+    var requiredSelector = isWizard
+      ? "#seoauto-wizard-internal-links-required"
+      : "#seoauto-internal-links-required";
+
+    var html = "";
+    if (!links.length) {
+      html =
+        '<span class="seoauto-hint" style="display:inline-block;padding:2px 0;">No links added yet.</span>';
+    } else {
+      links.forEach(function (url) {
+        html +=
+          '<span class="seoauto-tag" style="margin:0 6px 6px 0;display:inline-flex;align-items:center;gap:6px;">' +
+          '<span style="max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' +
+          esc(url) +
+          '">' +
+          esc(url) +
+          "</span>" +
+          '<button type="button" class="seoauto-internal-link-remove" data-scope="' +
+          (isWizard ? "wizard" : "settings") +
+          '" data-url="' +
+          esc(url) +
+          '" style="background:none;border:none;cursor:pointer;line-height:1;">×</button>' +
+          "</span>";
+      });
+    }
+
+    $(listSelector).html(html);
+    $(countSelector).text(links.length);
+    $(requiredSelector).toggle(!links.length);
+  }
+
+  function addInternalLinkFromInput(scope) {
+    var isWizard = scope === "wizard";
+    var inputSelector = isWizard
+      ? "#seoauto-wizard-internal-link-input"
+      : "#seoauto-internal-link-input";
+    var noticeSelector = isWizard
+      ? "#seoauto-step4-notice"
+      : "#seoauto-settings-notice";
+    var requiredSelector = isWizard
+      ? "#seoauto-wizard-internal-links-required"
+      : "#seoauto-internal-links-required";
+
+    var value = $.trim($(inputSelector).val());
+    if (!value) {
+      return;
+    }
+    if (!/^https?:\/\//i.test(value)) {
+      notice(
+        noticeSelector,
+        "Please enter a valid URL starting with http:// or https://",
+        "error",
+      );
+      return;
+    }
+
+    var links = isWizard ? wizardInternalLinks : settingsInternalLinks;
+    if (links.indexOf(value) !== -1) {
+      $(inputSelector).val("");
+      return;
+    }
+
+    links.push(value);
+    $(inputSelector).val("");
+    $(requiredSelector).hide();
+    renderInternalLinksList(scope);
+  }
+
+  function linksToRaw(links) {
+    return (links || []).join("\n");
+  }
 
   /**
    * Render auto-detected theme colors above the master-prompt textarea.
@@ -56,7 +156,7 @@
       bulma: { label: "Bulma", color: "#00d1b2" },
       foundation: { label: "Foundation", color: "#1779ba" },
       none: {
-        label: "None detected \u2014 Tailwind CDN will be used",
+        label: "None detected",
         color: "#888",
       },
     };
@@ -195,7 +295,12 @@
   // Existing pseo — run wizard fresh
   $(document).on("click", "#seoauto-start-fresh-btn", function () {
     var wizardUrl = $("#seoauto-existing-pseo-card").data("wizard-url");
-    window.location.href = wizardUrl;
+    if (!wizardUrl) {
+      return;
+    }
+
+    var separator = wizardUrl.indexOf("?") === -1 ? "?" : "&";
+    window.location.href = wizardUrl + separator + "seoauto_force_new=1";
   });
 
   // -------------------------------------------------------------------------
@@ -205,19 +310,30 @@
   $(document).on("click", "#seoauto-step1-btn", function () {
     var $btn = $(this).prop("disabled", true).text("Registering…");
     var prompt = $("#seoauto-master-prompt").val();
-    postAjax("seoauto_wizard_step1", { master_prompt: prompt }, function (res) {
-      if (res.success) {
-        pseoId = res.data.pseo_id;
-        var msg = res.data.existing
-          ? "Existing record found"
-          : "Website registered!";
-        notice("#seoauto-step1-notice", msg + " Redirecting…", "success");
-        window.location.href = res.data.redirect;
-      } else {
-        notice("#seoauto-step1-notice", res.data.message, "error");
-        $btn.prop("disabled", false).text("Register & Continue");
-      }
-    });
+
+    var params = new URLSearchParams(window.location.search);
+    var forceNew = params.get("seoauto_force_new") === "1" ? 1 : 0;
+
+    postAjax(
+      "seoauto_wizard_step1",
+      {
+        master_prompt: prompt,
+        force_new: forceNew,
+      },
+      function (res) {
+        if (res.success) {
+          pseoId = res.data.pseo_id;
+          var msg = res.data.existing
+            ? "Existing record found"
+            : "Website registered!";
+          notice("#seoauto-step1-notice", msg + " Redirecting…", "success");
+          window.location.href = res.data.redirect;
+        } else {
+          notice("#seoauto-step1-notice", res.data.message, "error");
+          $btn.prop("disabled", false).text("Register & Continue");
+        }
+      },
+    );
   });
 
   // -------------------------------------------------------------------------
@@ -398,22 +514,11 @@
   }
 
   $(document).on("click", "#seoauto-step3-confirm", function () {
-    var $btn = $(this).prop("disabled", true).text("Saving…");
-    postAjax("seoauto_finish_wizard", { wizard_step: 3 }, function (res) {
-      // We're going to step 4, not finishing
-      window.location.href = res.success
-        ? res.data.redirect.replace(
-            "admin.php?page=seoauto-wp-plugin",
-            "admin.php?page=seoauto-wp-plugin&seoauto_step=4",
-          )
-        : window.location.href;
-      $btn.prop("disabled", false);
-    });
-    // Step forward manually
+    var $btn = $(this).prop("disabled", true).text("Continuing…");
     var url = window.location.href
       .replace(/seoauto_step=\d+/, "")
       .replace(/[?&]$/, "");
-    url += (url.indexOf("?") === -1 ? "?" : "&") + "seoauto_step=4";
+    url += (url.indexOf("?") === -1 ? "?" : "&") + "seoauto_step=3";
     window.location.href = url;
   });
 
@@ -422,7 +527,29 @@
   // -------------------------------------------------------------------------
 
   if ($("#seoauto-templates-table-wrap").length) {
-    loadTemplatesTable();
+    if (window._seoautoMainJson) {
+      loadTemplatesTable();
+    } else {
+      postAjax("seoauto_get_settings", {}, function (res) {
+        if (!res.success) {
+          $("#seoauto-templates-table-wrap").html(
+            "<p><em>Could not load page structure.</em></p>",
+          );
+          return;
+        }
+        var mainJson =
+          res.data && res.data.main_json ? res.data.main_json : null;
+        if (typeof mainJson === "string") {
+          try {
+            mainJson = JSON.parse(mainJson);
+          } catch (e) {
+            mainJson = null;
+          }
+        }
+        window._seoautoMainJson = mainJson;
+        loadTemplatesTable();
+      });
+    }
   }
 
   function loadTemplatesTable() {
@@ -512,16 +639,68 @@
     $("#seoauto-templates-table-wrap").html(html);
   }
 
+  if ($("#seoauto-wizard-internal-links-list").length) {
+    postAjax("seoauto_get_settings", {}, function (res) {
+      if (!res.success) {
+        notice("#seoauto-step4-notice", res.data.message, "error");
+        return;
+      }
+      wizardInternalLinks = parseInternalLinks(res.data.internal_links || "");
+      $("#seoauto-wizard-internal-links-lang").text(
+        res.data.internal_links_lang || "en-US",
+      );
+      renderInternalLinksList("wizard");
+    });
+  }
+
+  $(document).on("click", "#seoauto-wizard-add-internal-link", function () {
+    addInternalLinkFromInput("wizard");
+  });
+
+  $(document).on(
+    "keydown",
+    "#seoauto-wizard-internal-link-input",
+    function (e) {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      addInternalLinkFromInput("wizard");
+    },
+  );
+
   $(document).on("click", "#seoauto-finish-wizard", function () {
     var $btn = $(this).prop("disabled", true).text("Finishing…");
-    postAjax("seoauto_finish_wizard", {}, function (res) {
-      if (res.success) {
-        window.location.href = res.data.redirect;
-      } else {
-        notice("#seoauto-step4-notice", res.data.message, "error");
-        $btn.prop("disabled", false).text("Finish Setup");
-      }
-    });
+
+    if (!wizardInternalLinks.length) {
+      $("#seoauto-wizard-internal-links-required").show();
+      notice(
+        "#seoauto-step4-notice",
+        "Setup required: add at least one valid internal URL before finishing setup.",
+        "error",
+      );
+      $btn.prop("disabled", false).text("Finish Setup");
+      return;
+    }
+
+    postAjax(
+      "seoauto_save_settings",
+      { field: "internal_links", value: linksToRaw(wizardInternalLinks) },
+      function (saveRes) {
+        if (!saveRes.success) {
+          notice("#seoauto-step4-notice", saveRes.data.message, "error");
+          $btn.prop("disabled", false).text("Finish Setup");
+          return;
+        }
+
+        postAjax("seoauto_finish_wizard", {}, function (res) {
+          if (res.success) {
+            window.location.href = res.data.redirect;
+          } else {
+            notice("#seoauto-step4-notice", res.data.message, "error");
+            $btn.prop("disabled", false).text("Finish Setup");
+          }
+        });
+      },
+    );
   });
 
   // -------------------------------------------------------------------------
@@ -1821,6 +2000,11 @@
         return;
       }
       $("#seoauto-master-prompt-edit").val(res.data.master_prompt || "");
+      settingsInternalLinks = parseInternalLinks(res.data.internal_links || "");
+      $("#seoauto-internal-links-lang").text(
+        res.data.internal_links_lang || "en-US",
+      );
+      renderInternalLinksList("settings");
       if (res.data.theme_colors) {
         renderColorDetection(res.data.theme_colors);
       }
@@ -1828,6 +2012,70 @@
       // preview is triggered inside populateMjEditor after _mjState is ready
     });
   }
+
+  $(document).on("click", "#seoauto-add-internal-link", function () {
+    addInternalLinkFromInput("settings");
+  });
+
+  $(document).on("keydown", "#seoauto-internal-link-input", function (e) {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    addInternalLinkFromInput("settings");
+  });
+
+  $(document).on("click", ".seoauto-internal-link-remove", function () {
+    var scope = $(this).data("scope") === "wizard" ? "wizard" : "settings";
+    var url = String($(this).data("url") || "");
+    if (!url) return;
+
+    if (scope === "wizard") {
+      wizardInternalLinks = wizardInternalLinks.filter(function (item) {
+        return item !== url;
+      });
+    } else {
+      settingsInternalLinks = settingsInternalLinks.filter(function (item) {
+        return item !== url;
+      });
+    }
+
+    renderInternalLinksList(scope);
+  });
+
+  $(document).on("click", "#seoauto-save-internal-links", function () {
+    if (!settingsInternalLinks.length) {
+      $("#seoauto-internal-links-required").show();
+      notice(
+        "#seoauto-settings-notice",
+        "Setup required: add at least one valid internal URL before saving.",
+        "error",
+      );
+      return;
+    }
+
+    $("#seoauto-internal-links-required").hide();
+
+    var $btn = $(this).prop("disabled", true).text("Saving…");
+    $("#seoauto-save-internal-links-spinner").css("visibility", "visible");
+    postAjax(
+      "seoauto_save_settings",
+      { field: "internal_links", value: linksToRaw(settingsInternalLinks) },
+      function (res) {
+        $btn.prop("disabled", false).text("Save Internal Links");
+        $("#seoauto-save-internal-links-spinner").css("visibility", "hidden");
+
+        if (res.success) {
+          $("#seoauto-internal-links-count").text(settingsInternalLinks.length);
+          notice(
+            "#seoauto-settings-notice",
+            "Internal links saved.",
+            "success",
+          );
+        } else {
+          notice("#seoauto-settings-notice", res.data.message, "error");
+        }
+      },
+    );
+  });
 
   $(document).on("click", "#seoauto-fmt-json", function () {
     var raw = $("#seoauto-main-json-edit").val();
@@ -1905,6 +2153,22 @@
   // -------------------------------------------------------------------------
   // Reset plugin
   // -------------------------------------------------------------------------
+
+  $(document).on("click", ".seoauto-wizard-cancel-btn", function () {
+    if (
+      !confirm(
+        "This will cancel setup and delete your saved API key for a clean restart. Continue?",
+      )
+    ) {
+      return;
+    }
+
+    postAjax("seoauto_reset_plugin", {}, function (res) {
+      if (res.success) {
+        window.location.href = res.data.redirect;
+      }
+    });
+  });
 
   $(document).on("click", "#seoauto-reset-btn", function () {
     if (

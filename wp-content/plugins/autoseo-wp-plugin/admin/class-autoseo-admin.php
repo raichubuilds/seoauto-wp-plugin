@@ -186,9 +186,90 @@ class SEOAuto_Admin {
         }
     }
 
+    private function parse_internal_links_input( $raw ) {
+        if ( ! is_string( $raw ) ) {
+            return array();
+        }
+
+        $parts = preg_split( '/[\r\n,]+/', $raw );
+        $clean = array();
+
+        foreach ( (array) $parts as $item ) {
+            $item = trim( $item );
+            if ( ! $item ) {
+                continue;
+            }
+
+            $url = esc_url_raw( $item, array( 'http', 'https' ) );
+            if ( ! $url ) {
+                continue;
+            }
+
+            $clean[ $url ] = $url;
+        }
+
+        return array_values( $clean );
+    }
+
+    private function get_primary_language_code( $main_json, $default = 'en-US' ) {
+        if ( is_string( $main_json ) ) {
+            $decoded = json_decode( $main_json, true );
+            if ( json_last_error() === JSON_ERROR_NONE ) {
+                $main_json = $decoded;
+            }
+        }
+
+        if ( ! is_array( $main_json ) || empty( $main_json['languages'] ) ) {
+            return $default;
+        }
+
+        $languages = $main_json['languages'];
+
+        if ( isset( $languages[0]['key'] ) ) {
+            return sanitize_text_field( $languages[0]['key'] );
+        }
+
+        if ( is_array( $languages ) ) {
+            $keys = array_keys( $languages );
+            if ( ! empty( $keys ) && is_string( $keys[0] ) ) {
+                return sanitize_text_field( $keys[0] );
+            }
+        }
+
+        return $default;
+    }
+
+    private function extract_single_language_links_from_pseo( $pseo_data ) {
+        $main_json = isset( $pseo_data['main_json'] ) ? $pseo_data['main_json'] : null;
+        $lang_code = $this->get_primary_language_code( $main_json, 'en-US' );
+
+        $pool = array();
+        if ( isset( $pseo_data['internal_link_pool'] ) && is_array( $pseo_data['internal_link_pool'] ) ) {
+            $pool = $pseo_data['internal_link_pool'];
+        }
+
+        $links = array();
+        if ( isset( $pool[ $lang_code ] ) && is_array( $pool[ $lang_code ] ) ) {
+            $links = $pool[ $lang_code ];
+        } elseif ( ! empty( $pool ) ) {
+            $first = reset( $pool );
+            if ( is_array( $first ) ) {
+                $links = $first;
+            }
+        }
+
+        $links = array_values( array_filter( array_map( 'esc_url_raw', (array) $links ) ) );
+
+        return array(
+            'lang_code' => $lang_code,
+            'links'     => $links,
+        );
+    }
+
     public function ajax_save_api_key() {
         $this->verify_nonce();
 
+        $previous_api_key = (string) get_option( 'seoauto_api_key', '' );
         $api_key = isset( $_POST['api_key'] ) ? sanitize_text_field( wp_unslash( $_POST['api_key'] ) ) : '';
 
         if ( ! $api_key ) {
@@ -200,6 +281,12 @@ class SEOAuto_Admin {
 
         if ( isset( $result['error'] ) ) {
             wp_send_json_error( array( 'message' => 'Invalid API key. Please check your SEOAuto account.' ) );
+        }
+
+        // If API key changed, clear local setup state to prevent cross-account mixing.
+        if ( $previous_api_key && $previous_api_key !== $api_key ) {
+            delete_option( 'seoauto_pseo_id' );
+            update_option( 'seoauto_wizard_done', '0' );
         }
 
         update_option( 'seoauto_api_key', $api_key );
@@ -246,12 +333,13 @@ class SEOAuto_Admin {
 
         $site_url      = get_site_url();
         $master_prompt = isset( $_POST['master_prompt'] ) ? sanitize_textarea_field( wp_unslash( $_POST['master_prompt'] ) ) : '';
+        $force_new     = isset( $_POST['force_new'] ) ? ( '1' === sanitize_text_field( wp_unslash( $_POST['force_new'] ) ) ) : false;
+
         // Fallback: build prompt server-side if textarea was empty
         if ( ! $master_prompt ) {
             $master_prompt = $this->scraper->build_master_prompt();
         }
         $colors = $this->scraper->get_theme_colors();
-        $links         = $this->scraper->get_internal_links();
 
         $pseo_payload = array(
             'master_prompt'        => $master_prompt,
@@ -259,26 +347,33 @@ class SEOAuto_Admin {
             'website_fg_color'     => sanitize_hex_color( $colors['fg_color'] ),
             'website_header_color' => sanitize_hex_color( $colors['header_color'] ),
             'website_text_color'   => sanitize_hex_color( $colors['text_color'] ),
-            'internal_link_pool'   => array( 'en-US' => $links ),
         );
 
-        // Check if PSEO already exists
-        $result = $this->api->find_pseo( $site_url );
-
-        if ( isset( $result['error'] ) ) {
-            wp_send_json_error( array( 'message' => $result['error'] ) );
+        if ( $force_new ) {
+            // Explicit "start fresh": ensure no local stale setup is reused.
+            delete_option( 'seoauto_pseo_id' );
+            update_option( 'seoauto_wizard_done', '0' );
         }
 
-        if ( ! empty( $result['data'] ) ) {
-            $pseo_id = $result['data'][0]['id'];
-            update_option( 'seoauto_pseo_id', $pseo_id );
-            // Update existing record with new prompt/colors/links
-            $this->api->update_pseo( $pseo_id, $pseo_payload );
-            wp_send_json_success( array(
-                'pseo_id'   => $pseo_id,
-                'existing'  => true,
-                'redirect'  => add_query_arg( array( 'page' => SEOAUTO_WP_PLUGIN_SLUG, 'seoauto_step' => 2 ), admin_url( 'admin.php' ) ),
-            ) );
+        if ( ! $force_new ) {
+            // Check if PSEO already exists for this website and reuse it by default.
+            $result = $this->api->find_pseo( $site_url );
+
+            if ( isset( $result['error'] ) ) {
+                wp_send_json_error( array( 'message' => $result['error'] ) );
+            }
+
+            if ( ! empty( $result['data'] ) ) {
+                $pseo_id = $result['data'][0]['id'];
+                update_option( 'seoauto_pseo_id', $pseo_id );
+                // Update existing record with new prompt/colors/links
+                $this->api->update_pseo( $pseo_id, $pseo_payload );
+                wp_send_json_success( array(
+                    'pseo_id'   => $pseo_id,
+                    'existing'  => true,
+                    'redirect'  => add_query_arg( array( 'page' => SEOAUTO_WP_PLUGIN_SLUG, 'seoauto_step' => 2 ), admin_url( 'admin.php' ) ),
+                ) );
+            }
         }
 
         // Create new PSEO with master_prompt included
@@ -297,7 +392,6 @@ class SEOAuto_Admin {
             'website_fg_color'     => $pseo_payload['website_fg_color'],
             'website_header_color' => $pseo_payload['website_header_color'],
             'website_text_color'   => $pseo_payload['website_text_color'],
-            'internal_link_pool'   => $pseo_payload['internal_link_pool'],
         ) );
 
         wp_send_json_success( array(
@@ -319,7 +413,6 @@ class SEOAuto_Admin {
         $master_prompt = isset( $_POST['master_prompt'] ) ? sanitize_textarea_field( wp_unslash( $_POST['master_prompt'] ) ) : '';
 
         $colors  = $this->scraper->get_theme_colors();
-        $links   = $this->scraper->get_internal_links();
 
         $data = array(
             'master_prompt'        => $master_prompt,
@@ -327,7 +420,6 @@ class SEOAuto_Admin {
             'website_fg_color'     => sanitize_hex_color( $colors['fg_color'] ),
             'website_header_color' => sanitize_hex_color( $colors['header_color'] ),
             'website_text_color'   => sanitize_hex_color( $colors['text_color'] ),
-            'internal_link_pool'   => array( 'en-US' => $links ),
         );
 
         $result = $this->api->update_pseo( $pseo_id, $data );
@@ -380,6 +472,21 @@ class SEOAuto_Admin {
 
     public function ajax_finish_wizard() {
         $this->verify_nonce();
+
+        $pseo_id = (int) get_option( 'seoauto_pseo_id', 0 );
+        if ( ! $pseo_id ) {
+            wp_send_json_error( array( 'message' => 'PSEO record not found.' ) );
+        }
+
+        $pseo_data = $this->api->fetch_pseo( $pseo_id );
+        if ( isset( $pseo_data['error'] ) ) {
+            wp_send_json_error( array( 'message' => $pseo_data['error'] ) );
+        }
+
+        $links_info = $this->extract_single_language_links_from_pseo( $pseo_data['data'] );
+        if ( empty( $links_info['links'] ) ) {
+            wp_send_json_error( array( 'message' => 'Setup required: Add at least one internal URL before finishing setup.' ) );
+        }
 
         update_option( 'seoauto_wizard_done', '1' );
 
@@ -723,10 +830,15 @@ class SEOAuto_Admin {
         }
 
         $data = isset( $result['data'] ) ? $result['data'] : array();
+        $links_info = $this->extract_single_language_links_from_pseo( $data );
+
         wp_send_json_success( array(
-            'master_prompt' => isset( $data['master_prompt'] ) ? $data['master_prompt'] : '',
-            'main_json'     => isset( $data['main_json'] )     ? $data['main_json']     : null,
-            'theme_colors'  => $this->scraper->get_theme_colors(),
+            'master_prompt'        => isset( $data['master_prompt'] ) ? $data['master_prompt'] : '',
+            'main_json'            => isset( $data['main_json'] )     ? $data['main_json']     : null,
+            'theme_colors'         => $this->scraper->get_theme_colors(),
+            'internal_links'       => implode( "\n", $links_info['links'] ),
+            'internal_links_lang'  => $links_info['lang_code'],
+            'internal_links_count' => count( $links_info['links'] ),
         ) );
     }
 
@@ -750,6 +862,25 @@ class SEOAuto_Admin {
                 wp_send_json_error( array( 'message' => 'Invalid JSON: ' . json_last_error_msg() ) );
             }
             $result = $this->api->update_pseo( $pseo_id, array( 'main_json' => $parsed ) );
+        } elseif ( $field === 'internal_links' ) {
+            $raw_links = isset( $_POST['value'] ) ? wp_unslash( $_POST['value'] ) : '';
+            $links     = $this->parse_internal_links_input( (string) $raw_links );
+
+            if ( empty( $links ) ) {
+                wp_send_json_error( array( 'message' => 'Setup required: Please add at least one valid internal URL.' ) );
+            }
+
+            $pseo_data = $this->api->fetch_pseo( $pseo_id );
+            if ( isset( $pseo_data['error'] ) ) {
+                wp_send_json_error( array( 'message' => $pseo_data['error'] ) );
+            }
+
+            $main_json = isset( $pseo_data['data']['main_json'] ) ? $pseo_data['data']['main_json'] : null;
+            $lang_code = $this->get_primary_language_code( $main_json, 'en-US' );
+
+            $result = $this->api->update_pseo( $pseo_id, array(
+                'internal_link_pool' => array( $lang_code => $links ),
+            ) );
         } else {
             wp_send_json_error( array( 'message' => 'Unknown field.' ) );
         }

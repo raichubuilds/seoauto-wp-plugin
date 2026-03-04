@@ -19,7 +19,7 @@ $fw_labels = array(
     'tailwind'   => array( 'label' => 'Tailwind CSS', 'color' => '#38bdf8' ),
     'bulma'      => array( 'label' => 'Bulma',        'color' => '#00d1b2' ),
     'foundation' => array( 'label' => 'Foundation',   'color' => '#1779ba' ),
-    'none'       => array( 'label' => 'None detected — Tailwind CDN will be used', 'color' => '#888' ),
+    'none'       => array( 'label' => 'None detected', 'color' => '#888' ),
 );
 $fw_info = isset( $fw_labels[ $framework ] ) ? $fw_labels[ $framework ] : $fw_labels['none'];
 ?>
@@ -84,6 +84,9 @@ $fw_info = isset( $fw_labels[ $framework ] ) ? $fw_labels[ $framework ] : $fw_la
     <p class="seoauto-actions">
         <button id="seoauto-step1-btn" class="button button-primary button-large">
             Register &amp; Continue
+        </button>
+        <button type="button" class="button button-secondary seoauto-wizard-cancel-btn" style="margin-left:8px;">
+            Cancel &amp; Start Over
         </button>
     </p>
 </div>

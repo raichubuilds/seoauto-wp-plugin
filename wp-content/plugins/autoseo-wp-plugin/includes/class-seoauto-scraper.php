@@ -217,9 +217,171 @@ class SEOAuto_Scraper {
         }
     }
 
-    /** Collect all published page/post URLs for the internal link pool */
+    private function parse_sitemap_xml( $xml_body ) {
+        if ( ! is_string( $xml_body ) || '' === trim( $xml_body ) ) {
+            return array( 'type' => '', 'locs' => array() );
+        }
+
+        if ( ! function_exists( 'simplexml_load_string' ) ) {
+            return array( 'type' => '', 'locs' => array() );
+        }
+
+        $previous = libxml_use_internal_errors( true );
+        $xml      = simplexml_load_string( $xml_body );
+        libxml_clear_errors();
+        libxml_use_internal_errors( $previous );
+
+        if ( ! $xml ) {
+            return array( 'type' => '', 'locs' => array() );
+        }
+
+        $root_name = strtolower( $xml->getName() );
+        $locs      = array();
+
+        if ( 'urlset' === $root_name ) {
+            foreach ( $xml->url as $url_node ) {
+                if ( isset( $url_node->loc ) ) {
+                    $locs[] = trim( (string) $url_node->loc );
+                }
+            }
+        } elseif ( 'sitemapindex' === $root_name ) {
+            foreach ( $xml->sitemap as $sitemap_node ) {
+                if ( isset( $sitemap_node->loc ) ) {
+                    $locs[] = trim( (string) $sitemap_node->loc );
+                }
+            }
+        }
+
+        return array(
+            'type' => $root_name,
+            'locs' => array_values( array_unique( array_filter( $locs ) ) ),
+        );
+    }
+
+    private function is_internal_url( $url ) {
+        $home_host = wp_parse_url( home_url(), PHP_URL_HOST );
+        $url_host  = wp_parse_url( $url, PHP_URL_HOST );
+
+        if ( ! $home_host || ! $url_host ) {
+            return false;
+        }
+
+        return strtolower( $home_host ) === strtolower( $url_host );
+    }
+
+    private function is_taxonomy_sitemap_url( $sitemap_url ) {
+        $path = (string) wp_parse_url( $sitemap_url, PHP_URL_PATH );
+        if ( '' === $path ) {
+            return false;
+        }
+
+        $name = strtolower( basename( $path ) );
+
+        // WordPress core taxonomies sitemap format.
+        if ( false !== strpos( $name, 'wp-sitemap-taxonomies-' ) ) {
+            return true;
+        }
+
+        // Common plugin formats (Yoast/others).
+        $taxonomy_patterns = array(
+            'taxonomy-sitemap',
+            'taxonomies-sitemap',
+            'category-sitemap',
+            'post_tag-sitemap',
+            'product_cat-sitemap',
+            'product_tag-sitemap',
+            'term-sitemap',
+            'terms-sitemap',
+        );
+
+        foreach ( $taxonomy_patterns as $pattern ) {
+            if ( false !== strpos( $name, $pattern ) ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function get_links_from_sitemaps() {
+        $seed_sitemaps = array(
+            home_url( '/wp-sitemap.xml' ),
+            home_url( '/sitemap_index.xml' ),
+            home_url( '/sitemap.xml' ),
+        );
+
+        $queue   = array_values( array_unique( $seed_sitemaps ) );
+        $visited = array();
+        $links   = array();
+
+        $max_fetches = 25;
+        $fetch_count = 0;
+
+        while ( ! empty( $queue ) && $fetch_count < $max_fetches ) {
+            $sitemap_url = array_shift( $queue );
+            if ( ! $sitemap_url || isset( $visited[ $sitemap_url ] ) ) {
+                continue;
+            }
+
+            if ( $this->is_taxonomy_sitemap_url( $sitemap_url ) ) {
+                continue;
+            }
+
+            $visited[ $sitemap_url ] = true;
+
+            $response = wp_remote_get(
+                $sitemap_url,
+                array(
+                    'timeout'     => 12,
+                    'redirection' => 3,
+                )
+            );
+            $fetch_count++;
+
+            if ( is_wp_error( $response ) ) {
+                continue;
+            }
+
+            $code = wp_remote_retrieve_response_code( $response );
+            if ( $code >= 400 ) {
+                continue;
+            }
+
+            $body   = wp_remote_retrieve_body( $response );
+            $parsed = $this->parse_sitemap_xml( $body );
+
+            if ( 'sitemapindex' === $parsed['type'] ) {
+                foreach ( $parsed['locs'] as $child_sitemap ) {
+                    if ( $this->is_taxonomy_sitemap_url( $child_sitemap ) ) {
+                        continue;
+                    }
+                    if ( ! isset( $visited[ $child_sitemap ] ) ) {
+                        $queue[] = $child_sitemap;
+                    }
+                }
+                continue;
+            }
+
+            if ( 'urlset' === $parsed['type'] ) {
+                foreach ( $parsed['locs'] as $loc ) {
+                    if ( $this->is_internal_url( $loc ) ) {
+                        $links[] = esc_url_raw( $loc, array( 'http', 'https' ) );
+                    }
+                }
+            }
+        }
+
+        $links = array_values( array_unique( array_filter( $links ) ) );
+        return $links;
+    }
+
+    /** Collect internal URLs for the internal link pool (sitemap first, WP content fallback) */
     public function get_internal_links() {
-        $links = array();
+        $links = $this->get_links_from_sitemaps();
+
+        if ( ! empty( $links ) ) {
+            return $links;
+        }
 
         $pages = get_pages( array( 'post_status' => 'publish' ) );
         foreach ( $pages as $p ) {
@@ -231,65 +393,31 @@ class SEOAuto_Scraper {
             $links[] = get_permalink( $post );
         }
 
-        return array_values( array_unique( $links ) );
+        $links = array_values( array_unique( array_filter( $links ) ) );
+        return $links;
     }
 
     /** Build the master_prompt string by reading WordPress site data */
     public function build_master_prompt() {
         $colors    = $this->get_theme_colors();
         $framework = $colors['_framework'];
-        $site_name = get_bloginfo( 'name' );
-        $tagline   = get_bloginfo( 'description' );
+        $prompt = '';
 
-        $prompt = "Design and framework preferences:\n";
-
-        switch ( $framework ) {
-            case 'bootstrap':
-                $prompt .= "- CSS framework: Bootstrap 5\n";
-                $prompt .= "- Use Bootstrap 5 utility classes, the grid (row / col-*), and components (cards, badges, alerts, buttons)\n";
-                $prompt .= "- Do not use custom <style> or JavaScript <script> tags\n";
-                break;
-            case 'tailwind':
-                $prompt .= "- CSS framework: Tailwind CSS\n";
-                $prompt .= "- Use Tailwind CSS utility classes for all styling\n";
-                $prompt .= "- Do not use inline style, custom <style>, or <script> tags\n";
-                break;
-            case 'bulma':
-                $prompt .= "- CSS framework: Bulma\n";
-                $prompt .= "- Use Bulma CSS classes and components (columns, cards, tags, buttons, section)\n";
-                $prompt .= "- Do not use custom <style> or JavaScript <script> tags\n";
-                break;
-            case 'foundation':
-                $prompt .= "- CSS framework: Foundation\n";
-                $prompt .= "- Use Foundation CSS classes and grid (grid-x, cell, small-N)\n";
-                $prompt .= "- Do not use custom <style> or JavaScript <script> tags\n";
-                break;
-            default: // none
-                $prompt .= "- No CSS framework detected on this theme\n";
-                $prompt .= "- Add the following two tags once, in order, inside <head>:\n";
-                $prompt .= '  <script src="https://cdn.tailwindcss.com"></script>' . "\n";
-                $prompt .= '  <script>tailwind.config = { corePlugins: { preflight: false } }</script>' . "\n";
-                $prompt .= "  (preflight:false prevents Tailwind from resetting the site's existing CSS)\n";
-                $prompt .= "- Then use Tailwind CSS utility classes for all styling\n";
-                $prompt .= "- Do not add any other <style> or <script> tags\n";
-                break;
+        if ( in_array( $framework, array( 'tailwind', 'bootstrap' ), true ) ) {
+            $framework_label = ( 'tailwind' === $framework ) ? 'Tailwind CSS' : 'Bootstrap 5';
+            $prompt .= "Design and framework preferences:\n";
+            $prompt .= '- CSS framework detected: ' . $framework_label . "\n";
+            $prompt .= "- Keep the design close to the existing website style\n";
+            $prompt .= "- Reuse the framework classes and spacing patterns already present on the site\n";
+            $prompt .= "- Do not inject <head>, <script>, or global reset CSS\n\n";
         }
 
-        $prompt .= "\nColor theme (fixed palette):\n";
-        $prompt .= '- Background: ' . $colors['bg_color'] . "\n";
-        $prompt .= '- Main text:  ' . $colors['text_color'] . "\n";
-        $prompt .= '- Primary:    ' . $colors['fg_color'] . "\n\n";
-        $prompt .= "Layout:\n";
-        $prompt .= "- Mobile-first responsive layout\n\n";
         $prompt .= "Page character:\n";
         $prompt .= "- Modern, clean landing-page feel\n";
         $prompt .= "- Rounded cards with subtle shadows\n";
         $prompt .= "- Use sections, cards, checklists instead of long plain paragraphs\n";
         $prompt .= "- Light icons, not excessive\n\n";
         $prompt .= "Brand tone:\n";
-        if ( $tagline ) {
-            $prompt .= '- Site tagline: ' . $tagline . "\n";
-        }
         $prompt .= "- Avoid aggressive or artificial sales language\n";
 
         return $prompt;

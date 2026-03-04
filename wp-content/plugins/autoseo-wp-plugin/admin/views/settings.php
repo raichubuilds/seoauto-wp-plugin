@@ -130,3 +130,44 @@ Brand tone:
         </div>
     </div>
 </div>
+
+<!-- Internal Links -->
+<div class="seoauto-card" style="margin-top:20px;">
+    <h2 style="margin-top:0;">Internal Links</h2>
+
+    <div class="seoauto-settings-tip">
+        <strong>🔗 Why this matters</strong>
+        Internal links help generated pages connect with your existing content. This improves crawl paths and helps Google understand your topical relationships.
+        Add URLs one by one and press Enter to quickly build your internal link list.
+    </div>
+
+    <p class="description" style="margin-top:10px;">
+        Language source: <strong id="seoauto-internal-links-lang">Loading…</strong>
+        &nbsp;•&nbsp;
+        Total links: <strong id="seoauto-internal-links-count">0</strong>
+    </p>
+
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">
+        <input type="url"
+               id="seoauto-internal-link-input"
+               class="regular-text"
+               placeholder="https://example.com/important-page"
+               style="max-width:520px;width:100%;">
+        <button type="button" id="seoauto-add-internal-link" class="button button-secondary">Add</button>
+    </div>
+
+    <div id="seoauto-internal-links-list"
+         class="seoauto-tags-wrap"
+         style="min-height:44px;padding:8px;border:1px solid #dcdcde;border-radius:6px;background:#fff;"></div>
+
+    <p id="seoauto-internal-links-required"
+       class="description"
+       style="margin-top:8px;color:#b32d2e;display:none;">
+       Setup required: Please add at least one valid internal URL before saving.
+    </p>
+
+    <div style="margin-top:10px; display:flex; gap:10px; align-items:center;">
+        <button id="seoauto-save-internal-links" class="button button-primary">Save Internal Links</button>
+        <span id="seoauto-save-internal-links-spinner" class="spinner" style="float:none; visibility:hidden;"></span>
+    </div>
+</div>
